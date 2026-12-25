@@ -1,6 +1,7 @@
 import os, httpx, json, asyncio, logging, gc
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from datetime import datetime
 from sse_starlette.sse import EventSourceResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +11,7 @@ from dotenv import load_dotenv
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_client import Counter, Gauge, Histogram, Summary
 from showRecorder import ShowRecorder
+from playLog import PlayLog
 
 load_dotenv()
 
@@ -33,6 +35,9 @@ eventManager = SSEEventManager()
 #Show recorder instantiation
 rc = ShowRecorder(db)
 
+#Every song played, for kscu.org/playlists/ (Spotify only remembers the last 50)
+plays = PlayLog(db)
+
 sportsStatus = {"is_live": False}
 sportsPollInterval = 1800 #Checks if KSCU sports is live every 15 minutes
 
@@ -45,6 +50,7 @@ async def lifespan(app: FastAPI):
         showTask = asyncio.create_task(showWatchdog())
         sportsTask = asyncio.create_task(sportsWatchdog())
         recorderTask = asyncio.create_task(asyncio.to_thread(rc.run))
+        playTask = asyncio.create_task(plays.watchdog())
         
         yield
         
@@ -52,6 +58,7 @@ async def lifespan(app: FastAPI):
         showTask.cancel()
         recorderTask.cancel()
         sportsTask.cancel()
+        playTask.cancel()
 
 app = FastAPI(lifespan = lifespan)
 
@@ -176,6 +183,7 @@ def root(): return {
     "/shows/next": "next show scheduled to play (skipping automated shows)",
     "/tracks/current": "current track on air",
     "/tracks/recent": "returns the 10 most recently played tracks",
+    "/tracks/history": "every logged track played after ?since=<ISO time>, oldest first (up to 500, plus any gaps in the log)",
     "/schedule": "A display of every show in the current DJ schedule",
     "/healthcheck": "checks the health of the server and show recorder",
     "/metrics": "Prometheus metrics endpoint for reliability stats and viewer counts"
@@ -196,6 +204,14 @@ async def currentTrack():
 @app.get("/tracks/recent")
 async def recentTracks():
     return await db.dbRecentTracks()
+
+@app.get("/tracks/history/")
+@app.get("/tracks/history")
+def trackHistory(since: str | None = None, limit: int | None = None):
+    try:
+        return plays.history(since, limit)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"detail": "since must be an ISO time, like 2026-12-25T08:00:00Z"})
 
 @app.get("/shows/current/")
 @app.get("/shows/current")

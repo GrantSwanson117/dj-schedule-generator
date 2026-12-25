@@ -20,6 +20,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ./my_database.db:/app/my_database.db
       - ./temp_recordings:/tmp
+      - ./data:/app/data   # play log for /tracks/history; kept across rebuilds
     env_file:
       - .env
     
